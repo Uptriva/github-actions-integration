@@ -1,0 +1,109 @@
+name: Uptriva deploy notification
+description: Report deployments to Uptriva. Deploys become events on the status page timeline, can fire event rules and feed the deploy correlation in AI incident analysis.
+author: Uptriva
+branding:
+  icon: upload-cloud
+  color: orange
+inputs:
+  connection-token:
+    description: Uptriva connection token (conn_...) from a CI/CD pipeline connection in the Connection Hub. Store it as a repository secret.
+    required: true
+  environment:
+    description: Deployment environment name such as production or staging.
+    required: false
+    default: production
+  version:
+    description: Version or commit being deployed. Falls back to the workflow sha.
+    required: false
+    default: ""
+  status:
+    description: "Outcome of the deployment: started, success or failed."
+    required: false
+    default: success
+  event-name:
+    description: Event name in Uptriva. Event rules match on this name.
+    required: false
+    default: deploy
+  title:
+    description: Event title. Defaults to a generated deploy summary.
+    required: false
+    default: ""
+  url:
+    description: URL of the deployed service, if any.
+    required: false
+    default: ""
+  monitor-id:
+    description: Optionally attach the event to a monitor.
+    required: false
+    default: ""
+  api-url:
+    description: Uptriva API base URL.
+    required: false
+    default: https://api.uptriva.com
+  fail-on-error:
+    description: Fail the step when the notification cannot be delivered.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Report deployment to Uptriva
+      shell: bash
+      env:
+        UPT_TOKEN: ${{ inputs.connection-token }}
+        UPT_ENVIRONMENT: ${{ inputs.environment }}
+        UPT_VERSION: ${{ inputs.version }}
+        UPT_STATUS: ${{ inputs.status }}
+        UPT_EVENT_NAME: ${{ inputs.event-name }}
+        UPT_TITLE: ${{ inputs.title }}
+        UPT_URL: ${{ inputs.url }}
+        UPT_MONITOR_ID: ${{ inputs.monitor-id }}
+        UPT_API_URL: ${{ inputs.api-url }}
+        UPT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: |
+        if [ -z "$UPT_TOKEN" ]; then
+          echo "uptriva: no connection token supplied. Create a CI connection in the Uptriva Connection Hub and pass its conn_ token as the connection-token input, usually through a repository secret."
+          exit 1
+        fi
+        VERSION="$UPT_VERSION"
+        if [ -z "$VERSION" ]; then
+          VERSION="${GITHUB_SHA:-unknown}"
+        fi
+        json_escape() {
+          printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n' ' '
+        }
+        PIPELINE_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
+        body=$(printf '{"provider":"github-actions","environment":"%s","version":"%s","sha":"%s","status":"%s","url":"%s","repository":"%s","branch":"%s","pipeline_url":"%s","workflow":"%s","job":"%s","build_number":"%s","actor":"%s","title":"%s","event_name":"%s","monitor_id":"%s"}' \
+          "$(json_escape "$UPT_ENVIRONMENT")" \
+          "$(json_escape "$VERSION")" \
+          "$(json_escape "${GITHUB_SHA:-}")" \
+          "$(json_escape "$UPT_STATUS")" \
+          "$(json_escape "$UPT_URL")" \
+          "$(json_escape "${GITHUB_REPOSITORY:-}")" \
+          "$(json_escape "${GITHUB_REF_NAME:-}")" \
+          "$(json_escape "$PIPELINE_URL")" \
+          "$(json_escape "${GITHUB_WORKFLOW:-}")" \
+          "$(json_escape "${GITHUB_JOB:-}")" \
+          "$(json_escape "${GITHUB_RUN_NUMBER:-}")" \
+          "$(json_escape "${GITHUB_ACTOR:-}")" \
+          "$(json_escape "$UPT_TITLE")" \
+          "$(json_escape "$UPT_EVENT_NAME")" \
+          "$(json_escape "$UPT_MONITOR_ID")")
+        code=$(curl -sS -o /tmp/uptriva-notify-response.json -w '%{http_code}' --max-time 30 \
+          -X POST "$UPT_API_URL/api/v1/uptime/ingest/deploy" \
+          -H "Authorization: Bearer $UPT_TOKEN" \
+          -H "Content-Type: application/json" \
+          --data "$body") || code="000"
+        if [ "$code" = "200" ] || [ "$code" = "201" ]; then
+          echo "uptriva: deployment recorded ($UPT_ENVIRONMENT, $VERSION)"
+          exit 0
+        fi
+        echo "uptriva: notification failed with HTTP $code"
+        if [ -s /tmp/uptriva-notify-response.json ]; then
+          cat /tmp/uptriva-notify-response.json
+          echo
+        fi
+        if [ "$UPT_FAIL_ON_ERROR" = "true" ]; then
+          exit 1
+        fi
+        echo "uptriva: continuing because fail-on-error is false"
