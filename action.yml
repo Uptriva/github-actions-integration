@@ -1,4 +1,4 @@
-name: Uptriva deploy notification
+name: Uptriva Deploy Reporting
 description: Report deployments to Uptriva: deploy events on your status page timeline, event rules and AI incident analysis.
 author: Uptriva
 branding:
