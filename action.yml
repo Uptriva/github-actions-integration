@@ -1,5 +1,5 @@
 name: Uptriva Deploy Reporting
-description: Report deployments to Uptriva: deploy events on your status page timeline, event rules and AI incident analysis.
+description: 'Report deployments to Uptriva: deploy events on your status page timeline, event rules and AI incident analysis.'
 author: Uptriva
 branding:
   icon: upload-cloud
